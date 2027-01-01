@@ -302,8 +302,8 @@ def test_project_listing_supports_pagination_and_validates_arguments(
 ) -> None:
     with connect(tmp_path / "app.sqlite3") as connection:
         ids = [create_project(connection, f"Projeto {index}") for index in range(3)]
-        assert [p["id"] for p in list_projects(connection, limit=2, offset=0)] == ids[1::-1]
-        assert [p["id"] for p in list_projects(connection, limit=2, offset=2)] == ids[:1]
+        assert [p["id"] for p in list_projects(connection, limit=2, offset=0)] == ids[::-1][:2]
+        assert [p["id"] for p in list_projects(connection, limit=2, offset=2)] == ids[::-1][2:]
         with pytest.raises(ValueError, match="limit >= 1"):
             list_projects(connection, limit=0)
         with pytest.raises(ValueError, match="offset >= 0"):
