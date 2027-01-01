@@ -47,6 +47,7 @@ pytest
 - Funcionalidades externas só serão marcadas como disponíveis após conexão e teste reais.
 - SQLite local para funcionamento offline.
 - Provedores de vídeo/imagem executados remotamente, sem exigir geração local na GTX 1060.
+- Atualizações do aplicativo são feitas com todas as instâncias encerradas; upgrades simultâneos/rolling entre versões ainda não são suportados.
 
 ## Próximas etapas
 
