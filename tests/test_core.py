@@ -188,3 +188,28 @@ def test_project_listing_is_paginated(tmp_path: Path) -> None:
         assert len({row["id"] for row in first_page + second_page + last_page}) == 5
         with pytest.raises(ValueError, match="pagination"):
             list_projects(connection, limit=0)
+
+
+
+def test_archived_project_listing_is_paginated_and_restorable(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        active_id = create_project(connection, "Ativo")
+        archived_ids = [
+            create_project(connection, f"Arquivado {index}") for index in range(3)
+        ]
+        for project_id in archived_ids:
+            assert delete_project(connection, project_id)
+
+        archived = list_archived_projects(connection, limit=2, offset=0)
+        archived_next = list_archived_projects(connection, limit=2, offset=2)
+        assert len(archived) == 2
+        assert len(archived_next) == 1
+        assert {row["id"] for row in archived + archived_next} == set(archived_ids)
+        assert [row["id"] for row in list_projects(connection)] == [active_id]
+        assert restore_project(connection, archived_ids[0])
+        assert archived_ids[0] not in {
+            row["id"] for row in list_archived_projects(connection)
+        }
+        assert archived_ids[0] in {
+            row["id"] for row in list_projects(connection)
+        }
