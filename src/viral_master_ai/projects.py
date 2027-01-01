@@ -18,10 +18,11 @@ def _rows_as_dicts(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
 
 
 def list_projects(connection: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Return projects ordered by most recently updated."""
+    """Return active projects ordered by most recently updated."""
     cursor = connection.execute(
         """SELECT id, name, description, status, created_at, updated_at
-           FROM projects ORDER BY updated_at DESC, id DESC"""
+           FROM projects WHERE deleted_at IS NULL
+           ORDER BY updated_at DESC, id DESC"""
     )
     return _rows_as_dicts(cursor)
 
@@ -29,10 +30,10 @@ def list_projects(connection: sqlite3.Connection) -> list[dict[str, Any]]:
 def get_project(
     connection: sqlite3.Connection, project_id: int
 ) -> dict[str, Any] | None:
-    """Return one project, or None when it does not exist."""
+    """Return one active project, or None when it does not exist."""
     cursor = connection.execute(
         """SELECT id, name, description, status, created_at, updated_at
-           FROM projects WHERE id = ?""",
+           FROM projects WHERE id = ? AND deleted_at IS NULL""",
         (project_id,),
     )
     rows = _rows_as_dicts(cursor)
@@ -65,15 +66,31 @@ def update_project(
     values.append(project_id)
 
     cursor = connection.execute(
-        f"UPDATE projects SET {', '.join(assignments)} WHERE id = ?",
+        f"UPDATE projects SET {', '.join(assignments)} "
+        "WHERE id = ? AND deleted_at IS NULL",
         values,
     )
     return cursor.rowcount == 1
 
 
 def delete_project(connection: sqlite3.Connection, project_id: int) -> bool:
-    """Delete a project without committing the caller's transaction."""
+    """Soft-delete a project so it can be restored later."""
     cursor = connection.execute(
-        "DELETE FROM projects WHERE id = ?", (project_id,)
+        """UPDATE projects
+           SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE id = ? AND deleted_at IS NULL""",
+        (project_id,),
+    )
+    return cursor.rowcount == 1
+
+
+def restore_project(connection: sqlite3.Connection, project_id: int) -> bool:
+    """Restore a soft-deleted project."""
+    cursor = connection.execute(
+        """UPDATE projects
+           SET deleted_at = NULL,
+               updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE id = ? AND deleted_at IS NOT NULL""",
+        (project_id,),
     )
     return cursor.rowcount == 1
