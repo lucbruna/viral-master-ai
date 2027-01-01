@@ -295,3 +295,33 @@ def test_current_schema_migration_does_not_acquire_write_lock(
             for statement in statements
         )
 
+
+
+def test_project_listing_supports_pagination_and_validates_arguments(
+    tmp_path: Path,
+) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        ids = [create_project(connection, f"Projeto {index}") for index in range(3)]
+        assert [p["id"] for p in list_projects(connection, limit=2, offset=0)] == ids[::-1][:2]
+        assert [p["id"] for p in list_projects(connection, limit=2, offset=2)] == ids[::-1][2:]
+        with pytest.raises(ValueError, match="limit >= 1"):
+            list_projects(connection, limit=0)
+        with pytest.raises(ValueError, match="offset >= 0"):
+            list_projects(connection, offset=-1)
+
+
+def test_archived_project_listing_is_paginated_and_restorable(
+    tmp_path: Path,
+) -> None:
+    from viral_master_ai.projects import list_archived_projects
+
+    with connect(tmp_path / "app.sqlite3") as connection:
+        ids = [create_project(connection, f"Arquivado {index}") for index in range(3)]
+        for project_id in ids:
+            assert delete_project(connection, project_id)
+        page = list_archived_projects(connection, limit=2)
+        assert len(page) == 2
+        assert {item["id"] for item in page}.issubset(set(ids))
+        assert list_archived_projects(connection, limit=2, offset=2)[0]["id"] in ids
+        assert restore_project(connection, page[0]["id"])
+        assert page[0]["id"] in [item["id"] for item in list_projects(connection)]

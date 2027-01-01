@@ -22,3 +22,77 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run tests
         run: pytest
+  desktop-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install system Qt libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
+      - name: Install desktop dependencies
+        run: python -m pip install -e ".[desktop,dev]"
+      - name: Verify dashboard loads persisted project data
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtCore import QElapsedTimer, QThreadPool
+          from PySide6.QtTest import QTest
+          from viral_master_ai.database import connect, create_project
+          from viral_master_ai.projects import delete_project
+          from viral_master_ai.ui.main_window import MainWindow
+
+          app = QApplication([])
+          with tempfile.TemporaryDirectory() as temp_dir:
+              database = Path(temp_dir) / "app.sqlite3"
+              with connect(database) as connection:
+                  create_project(connection, "Projeto de validação")
+                  archived_id = create_project(connection, "Projeto arquivado")
+                  delete_project(connection, archived_id)
+              window = MainWindow(database)
+              window.show()
+              timer = QElapsedTimer()
+              timer.start()
+              while window.refresh_button.isEnabled() is False and timer.elapsed() < 10000:
+                  QTest.qWait(25)
+              while window.table.rowCount() != 1 and timer.elapsed() < 10000:
+                  QTest.qWait(25)
+              assert window.table.rowCount() == 1, window.status.text()
+              assert window.table.item(0, 1).text() == "Projeto de validação"
+              assert window.project_count.text() == "PROJETOS  1"
+              window.archive_view_button.setChecked(True)
+              timer.restart()
+              while (
+                  (
+                      window.table.rowCount() != 1
+                      or window.table.item(0, 1) is None
+                      or window.table.item(0, 1).text() != "Projeto arquivado"
+                  )
+                  and timer.elapsed() < 10000
+              ):
+                  QTest.qWait(25)
+              assert window.table.rowCount() == 1
+              assert window.table.item(0, 1).text() == "Projeto arquivado"
+              window.table.selectRow(0)
+              assert window.restore_button.isEnabled()
+              window.restore_button.click()
+              timer.restart()
+              while window.table.rowCount() != 0 and timer.elapsed() < 10000:
+                  QTest.qWait(25)
+              assert window.table.rowCount() == 0
+              window.archive_view_button.setChecked(False)
+              timer.restart()
+              while window.table.rowCount() != 2 and timer.elapsed() < 10000:
+                  QTest.qWait(25)
+              assert window.table.rowCount() == 2
+              window.close()
+              QThreadPool.globalInstance().waitForDone(5000)
+          print("Desktop smoke check passed.")
+          PY
+
