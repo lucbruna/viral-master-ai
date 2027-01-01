@@ -280,3 +280,18 @@ def test_timestamp_allocation_upgrades_existing_transaction_before_read(
         )
         assert lock_index < max_index
         connection.rollback()
+
+def test_current_schema_migration_does_not_acquire_write_lock(
+    tmp_path: Path,
+) -> None:
+    from viral_master_ai.database import migrate
+
+    with connect(tmp_path / "app.sqlite3") as connection:
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        migrate(connection)
+        assert not any(
+            statement.upper().startswith("BEGIN IMMEDIATE")
+            for statement in statements
+        )
+
