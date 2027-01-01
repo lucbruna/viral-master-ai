@@ -114,6 +114,7 @@ def test_project_queries_support_default_sqlite_row_factory(tmp_path: Path) -> N
 def test_project_operations_do_not_commit_callers_transaction(tmp_path: Path) -> None:
     with connect(tmp_path / "app.sqlite3") as connection:
         project_id = create_project(connection, "Projeto")
+        connection.commit()
         connection.execute("CREATE TABLE transaction_probe (value TEXT)")
         connection.execute("INSERT INTO transaction_probe(value) VALUES ('pending')")
         update_project(connection, project_id, name="Renomeado")
@@ -135,6 +136,7 @@ def test_project_order_uses_subsecond_update_timestamp(tmp_path: Path) -> None:
 def test_delete_does_not_commit_callers_transaction(tmp_path: Path) -> None:
     with connect(tmp_path / "app.sqlite3") as connection:
         project_id = create_project(connection, "Projeto")
+        connection.commit()
         delete_project(connection, project_id)
         connection.rollback()
         assert get_project(connection, project_id) is not None
