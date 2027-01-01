@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from viral_master_ai.bootstrap import initialize
 from viral_master_ai.ui.main_window import MainWindow
 
 
 def main() -> int:
-    state = initialize()
     app = QApplication(sys.argv)
     app.setApplicationName("VIRAL MASTER AI")
-    window = MainWindow(state["database"])
+    try:
+        state = initialize()
+        window = MainWindow(state["database"])
+    except Exception as error:
+        QMessageBox.critical(
+            None,
+            "Falha ao iniciar o VIRAL MASTER AI",
+            f"Não foi possível preparar o ambiente local.\n\n{error}",
+        )
+        return 1
     window.show()
     return app.exec()
 
