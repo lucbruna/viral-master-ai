@@ -98,7 +98,18 @@ def migrate(connection: sqlite3.Connection) -> None:
 
 
 def next_project_timestamp(connection: sqlite3.Connection) -> str:
-    """Return a UTC timestamp strictly newer than every stored project update."""
+    """Allocate a monotonic UTC timestamp while holding SQLite's write lock."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    else:
+        # Upgrade an existing caller transaction to a writer before reading MAX.
+        # This no-op update serializes timestamp allocation with the project write
+        # that immediately follows, preventing two connections from choosing
+        # the same max + 1µs value when the wall clock is behind.
+        connection.execute(
+            "UPDATE projects SET updated_at = updated_at "
+            "WHERE id = (SELECT MIN(id) FROM projects)"
+        )
     now = datetime.now(timezone.utc)
     latest = connection.execute(
         "SELECT MAX(updated_at) FROM projects"
