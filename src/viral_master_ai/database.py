@@ -1,4 +1,4 @@
-"""SQLite persistence and schema migrations."""
+"""SQLite persistence and serialized schema migrations."""
 
 from __future__ import annotations
 
@@ -17,31 +17,36 @@ def connect(database_path: Path) -> sqlite3.Connection:
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 10000")
     connection.execute("PRAGMA journal_mode = WAL")
-    migrate(connection)
+    try:
+        migrate(connection)
+    except Exception:
+        connection.close()
+        raise
     return connection
 
 
 def migrate(connection: sqlite3.Connection) -> None:
-    """Apply sequential schema migrations safely."""
+    """Serialize migrations and re-read the version after acquiring the write lock."""
     connection.execute(
         "CREATE TABLE IF NOT EXISTS schema_version "
         "(version INTEGER NOT NULL)"
     )
-    row = connection.execute(
-        "SELECT version FROM schema_version LIMIT 1"
-    ).fetchone()
-    current = int(row[0]) if row else 0
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        row = connection.execute(
+            "SELECT version FROM schema_version LIMIT 1"
+        ).fetchone()
+        current = int(row[0]) if row else 0
 
-    if current > SCHEMA_VERSION:
-        raise RuntimeError(
-            f"Database schema {current} is newer than supported "
-            f"version {SCHEMA_VERSION}."
-        )
+        if current > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema {current} is newer than supported "
+                f"version {SCHEMA_VERSION}."
+            )
 
-    if current < 1:
-        with connection:
+        if current < 1:
             connection.execute(
-                """CREATE TABLE projects (
+                """CREATE TABLE IF NOT EXISTS projects (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     description TEXT NOT NULL DEFAULT '',
@@ -51,14 +56,14 @@ def migrate(connection: sqlite3.Connection) -> None:
                 )"""
             )
             connection.execute(
-                """CREATE TABLE app_settings (
+                """CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )"""
             )
             connection.execute(
-                """CREATE TABLE application_events (
+                """CREATE TABLE IF NOT EXISTS application_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     level TEXT NOT NULL,
                     event TEXT NOT NULL,
@@ -66,22 +71,34 @@ def migrate(connection: sqlite3.Connection) -> None:
                 )"""
             )
             connection.execute(
-                "CREATE INDEX idx_projects_updated ON projects(updated_at)"
+                "CREATE INDEX IF NOT EXISTS idx_projects_updated "
+                "ON projects(updated_at)"
             )
             connection.execute("DELETE FROM schema_version")
             connection.execute(
                 "INSERT INTO schema_version(version) VALUES (1)"
             )
+            current = 1
 
-    if current < 2:
-        with connection:
+        if current < 2:
+            columns = {
+                item["name"]
+                for item in connection.execute("PRAGMA table_info(projects)")
+            }
+            if "deleted_at" not in columns:
+                connection.execute(
+                    "ALTER TABLE projects ADD COLUMN deleted_at TEXT"
+                )
             connection.execute(
-                "ALTER TABLE projects ADD COLUMN deleted_at TEXT"
-            )
-            connection.execute(
-                "CREATE INDEX idx_projects_active ON projects(deleted_at, updated_at)"
+                "CREATE INDEX IF NOT EXISTS idx_projects_active "
+                "ON projects(deleted_at, updated_at)"
             )
             connection.execute("UPDATE schema_version SET version = 2")
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
 
 
 def create_project(
