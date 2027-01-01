@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 import psutil
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMainWindow,
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -22,11 +22,33 @@ class TaskSignals(QObject):
     failed = Signal(str)
 
 
+class TaskCallbacks(QObject):
+    """Deliver worker results to slots owned by the GUI thread."""
+
+    def __init__(
+        self,
+        succeeded: Callable[[object], None],
+        failed: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self._succeeded = succeeded
+        self._failed = failed
+
+    @Slot(object)
+    def on_success(self, value: object) -> None:
+        self._succeeded(value)
+
+    @Slot(str)
+    def on_failure(self, message: str) -> None:
+        self._failed(message)
+
+
 class DatabaseTask(QRunnable):
     def __init__(self, operation: Callable[[], object]) -> None:
         super().__init__()
         self.operation = operation
         self.signals = TaskSignals()
+        self.callbacks: TaskCallbacks | None = None
         self.setAutoDelete(False)
 
     def run(self) -> None:
@@ -41,6 +63,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.database_path = database_path
         self._tasks: list[DatabaseTask] = []
+        self._refresh_generation = 0
+        self._project_page = 0
+        self._page_size = 100
         self.setWindowTitle("VIRAL MASTER AI")
         self.resize(1120, 720)
         self.setMinimumSize(860, 560)
@@ -92,6 +117,19 @@ class MainWindow(QMainWindow):
         section.addWidget(self.add_button)
         layout.addLayout(section)
 
+        pager = QHBoxLayout()
+        self.previous_button = QPushButton("← Anterior")
+        self.previous_button.clicked.connect(self.previous_page)
+        self.page_label = QLabel("Página 1")
+        self.next_button = QPushButton("Próxima →")
+        self.next_button.clicked.connect(self.next_page)
+        pager.addWidget(self.previous_button)
+        pager.addStretch()
+        pager.addWidget(self.page_label)
+        pager.addStretch()
+        pager.addWidget(self.next_button)
+        layout.addLayout(pager)
+
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["ID", "Nome", "Status", "Atualizado em"])
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -123,25 +161,41 @@ class MainWindow(QMainWindow):
         )
         return label
 
-    def _run_db(self, operation: Callable[[], object], success: Callable[[object], None]) -> None:
+    def _run_db(
+        self,
+        operation: Callable[[], object],
+        success: Callable[[object], None],
+        *,
+        generation: int | None = None,
+    ) -> None:
         task = DatabaseTask(operation)
         self._tasks.append(task)
 
         def done(value: object) -> None:
             if task in self._tasks:
                 self._tasks.remove(task)
+            if generation is not None and generation != self._refresh_generation:
+                return
             success(value)
 
         def failed(message: str) -> None:
             if task in self._tasks:
                 self._tasks.remove(task)
+            if generation is not None and generation != self._refresh_generation:
+                return
             self.status.setText(f"Falha no banco local: {message}")
             self.refresh_button.setEnabled(True)
             self.add_button.setEnabled(True)
             QMessageBox.warning(self, "Erro no banco de dados", message)
 
-        task.signals.finished.connect(done)
-        task.signals.failed.connect(failed)
+        callbacks = TaskCallbacks(done, failed)
+        task.callbacks = callbacks
+        task.signals.finished.connect(
+            callbacks.on_success, Qt.ConnectionType.QueuedConnection
+        )
+        task.signals.failed.connect(
+            callbacks.on_failure, Qt.ConnectionType.QueuedConnection
+        )
         QThreadPool.globalInstance().start(task)
 
     def refresh_telemetry(self) -> None:
@@ -149,25 +203,54 @@ class MainWindow(QMainWindow):
         self.ram.setText(f"MEMÓRIA  {psutil.virtual_memory().percent:.0f}%")
 
     def refresh(self) -> None:
+        """Load one bounded page; ignore stale responses from older refreshes."""
+        self._refresh_generation += 1
+        generation = self._refresh_generation
         self.refresh_button.setEnabled(False)
         self.status.setText("Carregando projetos…")
+        offset = self._project_page * self._page_size
 
-        def load() -> list[dict[str, object]]:
+        def load() -> tuple[list[dict[str, object]], int]:
             with connect(self.database_path) as connection:
-                return list_projects(connection)
+                rows = list_projects(
+                    connection, limit=self._page_size, offset=offset
+                )
+                total = connection.execute(
+                    "SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL"
+                ).fetchone()[0]
+                return rows, int(total)
 
         def display(value: object) -> None:
-            rows = value if isinstance(value, list) else []
-            self.project_count.setText(f"PROJETOS  {len(rows)}")
+            rows, total = value if isinstance(value, tuple) else ([], 0)
+            self.project_count.setText(f"PROJETOS  {total}")
             self.table.setRowCount(len(rows))
             for row, project in enumerate(rows):
-                values = (project["id"], project["name"], project["status"], project["updated_at"])
+                values = (
+                    project["id"], project["name"],
+                    project["status"], project["updated_at"],
+                )
                 for column, item in enumerate(values):
                     self.table.setItem(row, column, QTableWidgetItem(str(item)))
-            self.status.setText(f"Banco local conectado  •  {len(rows)} projeto(s)")
+            pages = max(1, (total + self._page_size - 1) // self._page_size)
+            self._project_page = min(self._project_page, pages - 1)
+            self.page_label.setText(
+                f"Página {self._project_page + 1} de {pages}  •  {len(rows)} exibidos"
+            )
+            self.previous_button.setEnabled(self._project_page > 0)
+            self.next_button.setEnabled(self._project_page + 1 < pages)
+            self.status.setText(f"Banco local conectado  •  {total} projeto(s)")
             self.refresh_button.setEnabled(True)
 
-        self._run_db(load, display)
+        self._run_db(load, display, generation=generation)
+
+    def previous_page(self) -> None:
+        if self._project_page > 0:
+            self._project_page -= 1
+            self.refresh()
+
+    def next_page(self) -> None:
+        self._project_page += 1
+        self.refresh()
 
     def create_project_dialog(self) -> None:
         name, accepted = QInputDialog.getText(self, "Novo projeto", "Nome do projeto:")
