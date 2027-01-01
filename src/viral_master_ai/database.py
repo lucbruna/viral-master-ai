@@ -17,19 +17,18 @@ def connect(database_path: Path) -> sqlite3.Connection:
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 10000")
-    connection.execute("PRAGMA journal_mode = WAL")
     migrate(connection)
     return connection
 
 
 def migrate(connection: sqlite3.Connection) -> None:
     """Serialize migrations and re-read the version after acquiring the write lock."""
-    connection.execute(
-        "CREATE TABLE IF NOT EXISTS schema_version "
-        "(version INTEGER NOT NULL)"
-    )
     connection.execute("BEGIN IMMEDIATE")
     try:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS schema_version "
+            "(version INTEGER NOT NULL)"
+        )
         row = connection.execute(
             "SELECT version FROM schema_version LIMIT 1"
         ).fetchone()
