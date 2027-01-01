@@ -17,12 +17,18 @@ def _rows_as_dicts(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
 
-def list_projects(connection: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Return active projects ordered by most recently updated."""
+def list_projects(
+    connection: sqlite3.Connection, *, limit: int = 100, offset: int = 0
+) -> list[dict[str, Any]]:
+    """Return one bounded page of active projects, newest first."""
+    if limit < 1 or offset < 0:
+        raise ValueError("Project pagination requires limit >= 1 and offset >= 0.")
     cursor = connection.execute(
         """SELECT id, name, description, status, created_at, updated_at
            FROM projects WHERE deleted_at IS NULL
-           ORDER BY updated_at DESC, id DESC"""
+           ORDER BY updated_at DESC, id DESC
+           LIMIT ? OFFSET ?""",
+        (limit, offset),
     )
     return _rows_as_dicts(cursor)
 
