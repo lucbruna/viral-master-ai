@@ -190,3 +190,26 @@ def test_project_updates_can_change_only_description_or_status(tmp_path: Path) -
         assert project["name"] == "Nome preservado"
         assert project["description"] == "Nova descrição"
         assert project["status"] == "completed"
+
+
+def test_migration_creates_version_table_after_acquiring_write_lock(
+    tmp_path: Path,
+) -> None:
+    connection = sqlite3.connect(tmp_path / "ordered.sqlite3")
+    statements: list[str] = []
+    connection.set_trace_callback(statements.append)
+    try:
+        from viral_master_ai.database import migrate
+
+        migrate(connection)
+        begin_index = next(
+            index for index, statement in enumerate(statements)
+            if statement.upper().startswith("BEGIN IMMEDIATE")
+        )
+        create_index = next(
+            index for index, statement in enumerate(statements)
+            if "CREATE TABLE IF NOT EXISTS schema_version" in statement
+        )
+        assert begin_index < create_index
+    finally:
+        connection.close()
