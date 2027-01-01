@@ -14,7 +14,13 @@ from PySide6.QtWidgets import (
 )
 
 from viral_master_ai.database import connect, create_project
-from viral_master_ai.projects import (\n    delete_project, list_archived_projects, list_projects, restore_project, update_project,\n)
+from viral_master_ai.projects import (
+    delete_project,
+    list_archived_projects,
+    list_projects,
+    restore_project,
+    update_project,
+)
 
 
 class TaskSignals(QObject):
@@ -66,6 +72,7 @@ class MainWindow(QMainWindow):
         self._refresh_generation = 0
         self._project_page = 0
         self._page_size = 100
+        self._show_archived = False
         self.setWindowTitle("VIRAL MASTER AI")
         self.resize(1120, 720)
         self.setMinimumSize(860, 560)
@@ -243,7 +250,9 @@ class MainWindow(QMainWindow):
             )
             self.previous_button.setEnabled(self._project_page > 0)
             self.next_button.setEnabled(self._project_page + 1 < pages)
-            self.status.setText(f"Banco local conectado  •  {total} projeto(s)")
+            mode = "arquivado(s)" if self._show_archived else "ativo(s)"
+            self.status.setText(f"Banco local conectado  •  {total} projeto(s) {mode}")
+            self.update_selection_actions()
             self.refresh_button.setEnabled(True)
 
         self._run_db(load, display, generation=generation)
