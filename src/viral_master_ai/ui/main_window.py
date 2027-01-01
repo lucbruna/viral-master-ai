@@ -27,11 +27,12 @@ class DatabaseTask(QRunnable):
         super().__init__()
         self.operation = operation
         self.signals = TaskSignals()
+        self.setAutoDelete(False)
 
     def run(self) -> None:
         try:
             self.signals.finished.emit(self.operation())
-        except (sqlite3.Error, OSError, ValueError) as error:
+        except Exception as error:
             self.signals.failed.emit(str(error))
 
 
