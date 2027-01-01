@@ -207,6 +207,8 @@ class MainWindow(QMainWindow):
         self._refresh_generation += 1
         generation = self._refresh_generation
         self.refresh_button.setEnabled(False)
+        self.previous_button.setEnabled(False)
+        self.next_button.setEnabled(False)
         self.status.setText("Carregando projetos…")
         offset = self._project_page * self._page_size
 
@@ -222,6 +224,11 @@ class MainWindow(QMainWindow):
 
         def display(value: object) -> None:
             rows, total = value if isinstance(value, tuple) else ([], 0)
+            pages = max(1, (total + self._page_size - 1) // self._page_size)
+            if self._project_page >= pages:
+                self._project_page = pages - 1
+                self.refresh()
+                return
             self.project_count.setText(f"PROJETOS  {total}")
             self.table.setRowCount(len(rows))
             for row, project in enumerate(rows):
@@ -231,8 +238,6 @@ class MainWindow(QMainWindow):
                 )
                 for column, item in enumerate(values):
                     self.table.setItem(row, column, QTableWidgetItem(str(item)))
-            pages = max(1, (total + self._page_size - 1) // self._page_size)
-            self._project_page = min(self._project_page, pages - 1)
             self.page_label.setText(
                 f"Página {self._project_page + 1} de {pages}  •  {len(rows)} exibidos"
             )
