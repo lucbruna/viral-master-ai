@@ -1,15 +1,17 @@
-"""Project management operations backed by SQLite.
-
-These functions participate in the caller's transaction. The caller is
-responsible for commit/rollback (for example, with a connection context).
-"""
+"""Project management operations backed by SQLite."""
 
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 VALID_STATUSES = {"draft", "in_progress", "completed", "archived"}
+
+
+def _now() -> str:
+    """Return one consistent, sortable UTC timestamp with microsecond precision."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _rows_as_dicts(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
@@ -44,32 +46,33 @@ def update_project(
     connection: sqlite3.Connection,
     project_id: int,
     *,
-    name: str,
+    name: str | None = None,
     description: str | None = None,
     status: str | None = None,
 ) -> bool:
-    """Update supplied fields without committing the caller's transaction."""
-    clean_name = name.strip()
-    if not clean_name:
+    """Patch only supplied fields without committing the caller's transaction."""
+    if name is not None and not name.strip():
         raise ValueError("Project name cannot be empty.")
     if status is not None and status not in VALID_STATUSES:
         raise ValueError(f"Invalid project status: {status}")
+    if name is None and description is None and status is None:
+        return get_project(connection, project_id) is not None
 
-    # Keep the SQL statement static: all values are bound parameters, and
-    # omitted optional fields retain their stored values.
     cursor = connection.execute(
         """UPDATE projects
-           SET name = ?,
+           SET name = CASE WHEN ? THEN ? ELSE name END,
                description = CASE WHEN ? THEN ? ELSE description END,
                status = CASE WHEN ? THEN ? ELSE status END,
-               updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+               updated_at = ?
            WHERE id = ? AND deleted_at IS NULL""",
         (
-            clean_name,
+            name is not None,
+            name.strip() if name is not None else None,
             description is not None,
             description.strip() if description is not None else None,
             status is not None,
             status,
+            _now(),
             project_id,
         ),
     )
@@ -80,9 +83,9 @@ def delete_project(connection: sqlite3.Connection, project_id: int) -> bool:
     """Soft-delete a project so it can be restored later."""
     cursor = connection.execute(
         """UPDATE projects
-           SET deleted_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           SET deleted_at = ?
            WHERE id = ? AND deleted_at IS NULL""",
-        (project_id,),
+        (_now(), project_id),
     )
     return cursor.rowcount == 1
 
@@ -91,9 +94,8 @@ def restore_project(connection: sqlite3.Connection, project_id: int) -> bool:
     """Restore a soft-deleted project."""
     cursor = connection.execute(
         """UPDATE projects
-           SET deleted_at = NULL,
-               updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           SET deleted_at = NULL, updated_at = ?
            WHERE id = ? AND deleted_at IS NOT NULL""",
-        (project_id,),
+        (_now(), project_id),
     )
     return cursor.rowcount == 1
