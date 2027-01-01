@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timezone
+
+from viral_master_ai.database import next_project_timestamp
 from typing import Any
 
 VALID_STATUSES = {"draft", "in_progress", "completed", "archived"}
 
 
-def _now() -> str:
+def _now(connection: sqlite3.Connection) -> str:
     """Return one consistent, sortable UTC timestamp with microsecond precision."""
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    return next_project_timestamp(connection)
 
 
 def _rows_as_dicts(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
@@ -72,7 +74,7 @@ def update_project(
             description.strip() if description is not None else None,
             status is not None,
             status,
-            _now(),
+            _now(connection),
             project_id,
         ),
     )
@@ -85,7 +87,7 @@ def delete_project(connection: sqlite3.Connection, project_id: int) -> bool:
         """UPDATE projects
            SET deleted_at = ?
            WHERE id = ? AND deleted_at IS NULL""",
-        (_now(), project_id),
+        (_now(connection), project_id),
     )
     return cursor.rowcount == 1
 
@@ -96,6 +98,6 @@ def restore_project(connection: sqlite3.Connection, project_id: int) -> bool:
         """UPDATE projects
            SET deleted_at = NULL, updated_at = ?
            WHERE id = ? AND deleted_at IS NOT NULL""",
-        (_now(), project_id),
+        (_now(connection), project_id),
     )
     return cursor.rowcount == 1
