@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 import psutil
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QRunnable, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMainWindow,
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.database_path = database_path
         self._tasks: list[DatabaseTask] = []
+        self._closing = False
         self._refresh_generation = 0
         self._project_page = 0
         self._page_size = 100
@@ -199,6 +200,8 @@ class MainWindow(QMainWindow):
         def done(value: object) -> None:
             if task in self._tasks:
                 self._tasks.remove(task)
+            if self._closing:
+                return
             if generation is not None and generation != self._refresh_generation:
                 return
             success(value)
@@ -206,6 +209,8 @@ class MainWindow(QMainWindow):
         def failed(message: str) -> None:
             if task in self._tasks:
                 self._tasks.remove(task)
+            if self._closing:
+                return
             if generation is not None and generation != self._refresh_generation:
                 return
             self.status.setText(f"Falha no banco local: {message}")
@@ -390,3 +395,12 @@ class MainWindow(QMainWindow):
             self.refresh()
 
         self._run_db(restore, restored)
+
+
+    def closeEvent(self, event) -> None:
+        """Drain database workers before Qt destroys their signal objects."""
+        self._closing = True
+        self.telemetry.stop()
+        QThreadPool.globalInstance().waitForDone()
+        QCoreApplication.processEvents()
+        super().closeEvent(event)
