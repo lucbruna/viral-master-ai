@@ -3,12 +3,13 @@ import sqlite3
 
 import pytest
 
-from viral_master_ai.database import connect, create_project
+from viral_master_ai.database import SCHEMA_VERSION, connect, create_project
 from viral_master_ai.paths import ensure_app_dirs
 from viral_master_ai.projects import (
     delete_project,
     get_project,
     list_projects,
+    restore_project,
     update_project,
 )
 
@@ -31,7 +32,7 @@ def test_database_migrates_and_persists_projects(tmp_path: Path) -> None:
             (project_id,),
         ).fetchone()
 
-    assert version == 1
+    assert version == SCHEMA_VERSION == 2
     assert dict(row) == {
         "name": "Projeto piloto",
         "description": "Teste",
@@ -49,7 +50,7 @@ def test_create_project_rejects_blank_name(tmp_path: Path) -> None:
             create_project(connection, "   ")
 
 
-def test_project_crud_operations(tmp_path: Path) -> None:
+def test_project_crud_and_recoverable_delete(tmp_path: Path) -> None:
     with connect(tmp_path / "app.sqlite3") as connection:
         project_id = create_project(connection, "Rascunho", "Primeira versão")
         assert get_project(connection, project_id)["name"] == "Rascunho"
@@ -66,10 +67,12 @@ def test_project_crud_operations(tmp_path: Path) -> None:
         assert updated["status"] == "in_progress"
         listed = list_projects(connection)
         assert [project["id"] for project in listed] == [project_id]
-        assert listed[0]["name"] == "Episódio piloto"
         assert delete_project(connection, project_id)
         assert get_project(connection, project_id) is None
-        assert not delete_project(connection, project_id)
+        assert list_projects(connection) == []
+        assert restore_project(connection, project_id)
+        assert get_project(connection, project_id)["name"] == "Episódio piloto"
+        assert not restore_project(connection, project_id)
 
 
 def test_update_preserves_unsupplied_metadata(tmp_path: Path) -> None:
@@ -135,3 +138,37 @@ def test_delete_does_not_commit_callers_transaction(tmp_path: Path) -> None:
         delete_project(connection, project_id)
         connection.rollback()
         assert get_project(connection, project_id) is not None
+
+
+def test_schema_v1_database_migrates_to_v2(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+        connection.execute("INSERT INTO schema_version(version) VALUES (1)")
+        connection.execute(
+            """CREATE TABLE projects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'draft',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            "INSERT INTO projects(name, description) VALUES ('Legado', 'Preservar')"
+        )
+        connection.commit()
+        from viral_master_ai.database import migrate
+        migrate(connection)
+        version = connection.execute(
+            "SELECT version FROM schema_version"
+        ).fetchone()[0]
+        project = connection.execute(
+            "SELECT name, description, deleted_at FROM projects"
+        ).fetchone()
+        assert version == 2
+        assert project == ("Legado", "Preservar", None)
+    finally:
+        connection.close()
