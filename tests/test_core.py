@@ -213,3 +213,23 @@ def test_migration_creates_version_table_after_acquiring_write_lock(
         assert begin_index < create_index
     finally:
         connection.close()
+
+
+def test_project_timestamps_are_monotonic_across_create_and_update(
+    tmp_path: Path,
+) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        first_id = create_project(connection, "Primeiro")
+        first_time = get_project(connection, first_id)["updated_at"]
+        # Simulate a clock that has not advanced since the previous write.
+        connection.execute(
+            "UPDATE projects SET updated_at = ? WHERE id = ?",
+            ("2099-01-01T00:00:00.000000+00:00", first_id),
+        )
+        second_id = create_project(connection, "Segundo")
+        second_time = get_project(connection, second_id)["updated_at"]
+        assert second_time > "2099-01-01T00:00:00.000000+00:00"
+        update_project(connection, first_id, status="completed")
+        updated_time = get_project(connection, first_id)["updated_at"]
+        assert updated_time > second_time
+        assert first_time < second_time
