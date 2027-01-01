@@ -79,7 +79,7 @@ def migrate(connection: sqlite3.Connection) -> None:
 
         if current < 2:
             columns = {
-                item["name"]
+                item[1]
                 for item in connection.execute("PRAGMA table_info(projects)")
             }
             if "deleted_at" not in columns:
