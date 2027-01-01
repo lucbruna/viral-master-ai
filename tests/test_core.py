@@ -174,3 +174,17 @@ def test_schema_v1_database_migrates_to_v2(tmp_path: Path) -> None:
         assert project == ("Legado", "Preservar", None)
     finally:
         connection.close()
+
+
+def test_project_listing_is_paginated(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        ids = [create_project(connection, f"Projeto {index}") for index in range(5)]
+        first_page = list_projects(connection, limit=2, offset=0)
+        second_page = list_projects(connection, limit=2, offset=2)
+        last_page = list_projects(connection, limit=2, offset=4)
+        assert len(first_page) == 2
+        assert len(second_page) == 2
+        assert len(last_page) == 1
+        assert len({row["id"] for row in first_page + second_page + last_page}) == 5
+        with pytest.raises(ValueError, match="pagination"):
+            list_projects(connection, limit=0)
