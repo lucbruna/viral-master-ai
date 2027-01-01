@@ -21,14 +21,43 @@ def connect(database_path: Path) -> sqlite3.Connection:
     return connection
 
 
+def _read_schema_version(connection: sqlite3.Connection) -> int:
+    """Read the schema version without acquiring a write lock."""
+    table = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'schema_version'"
+    ).fetchone()
+    if table is None:
+        return 0
+    row = connection.execute(
+        "SELECT version FROM schema_version LIMIT 1"
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def migrate(connection: sqlite3.Connection) -> None:
-    """Serialize migrations and re-read the version after acquiring the write lock."""
-    connection.execute("BEGIN IMMEDIATE")
+    """Migrate only when needed, serializing and rechecking outdated schemas."""
+    current = _read_schema_version(connection)
+    if current > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema {current} is newer than supported "
+            f"version {SCHEMA_VERSION}."
+        )
+    if current == SCHEMA_VERSION:
+        return
+
+    # The common startup path for an up-to-date database is read-only and
+    # must not wait behind an unrelated project-writing transaction.
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+
     try:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS schema_version "
             "(version INTEGER NOT NULL)"
         )
+        # Another process may have completed the migration while this
+        # connection waited for the write lock; always re-read under the lock.
         row = connection.execute(
             "SELECT version FROM schema_version LIMIT 1"
         ).fetchone()
