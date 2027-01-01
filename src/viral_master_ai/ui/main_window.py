@@ -308,6 +308,7 @@ class MainWindow(QMainWindow):
         self._project_page = 0
         self.archive_view_button.setText("Ver projetos ativos" if enabled else "Ver arquivo")
         self.restore_button.setVisible(enabled)
+        self.add_button.setVisible(not enabled)
         self.edit_button.setVisible(not enabled)
         self.archive_button.setVisible(not enabled)
         self.refresh()
