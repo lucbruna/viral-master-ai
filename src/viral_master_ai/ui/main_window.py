@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from viral_master_ai.database import connect, create_project
-from viral_master_ai.projects import list_projects
+from viral_master_ai.projects import (\n    delete_project, list_archived_projects, list_projects, restore_project, update_project,\n)
 
 
 class TaskSignals(QObject):
@@ -214,11 +214,11 @@ class MainWindow(QMainWindow):
 
         def load() -> tuple[list[dict[str, object]], int]:
             with connect(self.database_path) as connection:
-                rows = list_projects(
-                    connection, limit=self._page_size, offset=offset
-                )
+                listing = list_archived_projects if self._show_archived else list_projects
+                rows = listing(connection, limit=self._page_size, offset=offset)
+                condition = "IS NOT NULL" if self._show_archived else "IS NULL"
                 total = connection.execute(
-                    "SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL"
+                    f"SELECT COUNT(*) FROM projects WHERE deleted_at {condition}"
                 ).fetchone()[0]
                 return rows, int(total)
 
@@ -276,3 +276,89 @@ class MainWindow(QMainWindow):
             self.refresh()
 
         self._run_db(save, saved)
+
+
+    def selected_project_id(self) -> int | None:
+        """Return the ID of the selected project row."""
+        row = self.table.currentRow()
+        if row < 0 or self.table.item(row, 0) is None:
+            return None
+        try:
+            return int(self.table.item(row, 0).text())
+        except ValueError:
+            return None
+
+    def update_selection_actions(self) -> None:
+        selected = self.selected_project_id() is not None
+        self.edit_button.setEnabled(selected and not self._show_archived)
+        self.archive_button.setEnabled(selected and not self._show_archived)
+        self.restore_button.setEnabled(selected and self._show_archived)
+
+    def set_archive_view(self, enabled: bool) -> None:
+        self._show_archived = enabled
+        self._project_page = 0
+        self.archive_view_button.setText("Ver projetos ativos" if enabled else "Ver arquivo")
+        self.restore_button.setVisible(enabled)
+        self.edit_button.setVisible(not enabled)
+        self.archive_button.setVisible(not enabled)
+        self.refresh()
+
+    def edit_selected_project(self) -> None:
+        project_id = self.selected_project_id()
+        if project_id is None or self._show_archived:
+            return
+        current_name = self.table.item(self.table.currentRow(), 1).text()
+        name, accepted = QInputDialog.getText(
+            self, "Editar projeto", "Nome do projeto:", text=current_name
+        )
+        if not accepted:
+            return
+        if not name.strip():
+            QMessageBox.warning(self, "Nome inválido", "Informe um nome para o projeto.")
+            return
+
+        def save() -> bool:
+            with connect(self.database_path) as connection:
+                return update_project(connection, project_id, name=name)
+
+        def saved(changed: object) -> None:
+            self.status.setText("Projeto atualizado." if changed else "Projeto não encontrado.")
+            self.refresh()
+
+        self._run_db(save, saved)
+
+    def archive_selected_project(self) -> None:
+        project_id = self.selected_project_id()
+        if project_id is None or self._show_archived:
+            return
+        answer = QMessageBox.question(
+            self, "Arquivar projeto",
+            "O projeto será movido para o arquivo e poderá ser restaurado. Continuar?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        def archive() -> bool:
+            with connect(self.database_path) as connection:
+                return delete_project(connection, project_id)
+
+        def archived(changed: object) -> None:
+            self.status.setText("Projeto arquivado." if changed else "Projeto não encontrado.")
+            self.refresh()
+
+        self._run_db(archive, archived)
+
+    def restore_selected_project(self) -> None:
+        project_id = self.selected_project_id()
+        if project_id is None or not self._show_archived:
+            return
+
+        def restore() -> bool:
+            with connect(self.database_path) as connection:
+                return restore_project(connection, project_id)
+
+        def restored(changed: object) -> None:
+            self.status.setText("Projeto restaurado." if changed else "Projeto não encontrado.")
+            self.refresh()
+
+        self._run_db(restore, restored)
