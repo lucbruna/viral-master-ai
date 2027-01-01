@@ -8,6 +8,7 @@ from viral_master_ai.paths import ensure_app_dirs
 from viral_master_ai.projects import (
     delete_project,
     get_project,
+    list_archived_projects,
     list_projects,
     restore_project,
     update_project,
