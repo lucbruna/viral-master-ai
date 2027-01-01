@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -96,6 +96,22 @@ def migrate(connection: sqlite3.Connection) -> None:
         connection.rollback()
         raise
 
+
+def next_project_timestamp(connection: sqlite3.Connection) -> str:
+    """Return a UTC timestamp strictly newer than every stored project update."""
+    now = datetime.now(timezone.utc)
+    latest = connection.execute(
+        "SELECT MAX(updated_at) FROM projects"
+    ).fetchone()[0]
+    if latest:
+        latest_time = datetime.fromisoformat(latest)
+        if latest_time.tzinfo is None:
+            latest_time = latest_time.replace(tzinfo=timezone.utc)
+        if now <= latest_time:
+            now = latest_time + timedelta(microseconds=1)
+    return now.isoformat(timespec="microseconds")
+
+
 def create_project(
     connection: sqlite3.Connection,
     name: str,
@@ -108,7 +124,7 @@ def create_project(
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
-    timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    timestamp = next_project_timestamp(connection)
     cursor = connection.execute(
         """INSERT INTO projects(name, description, created_at, updated_at)
            VALUES (?, ?, ?, ?)""",
