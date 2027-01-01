@@ -27,6 +27,7 @@ def connect(database_path: Path) -> sqlite3.Connection:
             if row is not None and int(row[0]) == SCHEMA_VERSION:
                 return connection
         migrate(connection)
+        return connection
     except Exception:
         connection.close()
         raise
