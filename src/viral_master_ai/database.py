@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -96,8 +97,10 @@ def create_project(
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     cursor = connection.execute(
-        "INSERT INTO projects(name, description) VALUES (?, ?)",
-        (clean_name, description.strip()),
+        """INSERT INTO projects(name, description, created_at, updated_at)
+           VALUES (?, ?, ?, ?)""",
+        (clean_name, description.strip(), timestamp, timestamp),
     )
     return int(cursor.lastrowid)
