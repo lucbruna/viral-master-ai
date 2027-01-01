@@ -30,7 +30,7 @@ def migrate(connection: sqlite3.Connection) -> None:
     row = connection.execute(
         "SELECT version FROM schema_version LIMIT 1"
     ).fetchone()
-    current = int(row["version"]) if row else 0
+    current = int(row[0]) if row else 0
 
     if current > SCHEMA_VERSION:
         raise RuntimeError(
