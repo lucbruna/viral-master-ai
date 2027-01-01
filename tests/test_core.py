@@ -233,3 +233,50 @@ def test_project_timestamps_are_monotonic_across_create_and_update(
         updated_time = get_project(connection, first_id)["updated_at"]
         assert updated_time > second_time
         assert first_time < second_time
+
+
+
+def test_timestamp_allocation_takes_write_lock_before_reading_max(
+    tmp_path: Path,
+) -> None:
+    from viral_master_ai.database import next_project_timestamp
+
+    with connect(tmp_path / "app.sqlite3") as connection:
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        timestamp = next_project_timestamp(connection)
+        assert timestamp
+        assert connection.in_transaction
+        begin_index = next(
+            index for index, statement in enumerate(statements)
+            if statement.upper().startswith("BEGIN IMMEDIATE")
+        )
+        max_index = next(
+            index for index, statement in enumerate(statements)
+            if "SELECT MAX(updated_at) FROM projects" in statement
+        )
+        assert begin_index < max_index
+        connection.rollback()
+
+
+def test_timestamp_allocation_upgrades_existing_transaction_before_read(
+    tmp_path: Path,
+) -> None:
+    from viral_master_ai.database import next_project_timestamp
+
+    with connect(tmp_path / "app.sqlite3") as connection:
+        connection.execute("UPDATE app_settings SET value = value WHERE 0")
+        assert connection.in_transaction
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        next_project_timestamp(connection)
+        lock_index = next(
+            index for index, statement in enumerate(statements)
+            if "UPDATE projects SET updated_at = updated_at" in statement
+        )
+        max_index = next(
+            index for index, statement in enumerate(statements)
+            if "SELECT MAX(updated_at) FROM projects" in statement
+        )
+        assert lock_index < max_index
+        connection.rollback()
