@@ -174,3 +174,19 @@ def test_schema_v1_database_migrates_to_v2(tmp_path: Path) -> None:
         assert project == ("Legado", "Preservar", None)
     finally:
         connection.close()
+
+
+def test_project_updates_can_change_only_description_or_status(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        project_id = create_project(connection, "Nome preservado", "Descrição inicial")
+        assert update_project(connection, project_id, status="completed")
+        project = get_project(connection, project_id)
+        assert project["name"] == "Nome preservado"
+        assert project["description"] == "Descrição inicial"
+        assert project["status"] == "completed"
+
+        assert update_project(connection, project_id, description="Nova descrição")
+        project = get_project(connection, project_id)
+        assert project["name"] == "Nome preservado"
+        assert project["description"] == "Nova descrição"
+        assert project["status"] == "completed"
