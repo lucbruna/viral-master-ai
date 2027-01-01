@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def connect(database_path: Path) -> sqlite3.Connection:
@@ -31,6 +31,12 @@ def migrate(connection: sqlite3.Connection) -> None:
         "SELECT version FROM schema_version LIMIT 1"
     ).fetchone()
     current = int(row["version"]) if row else 0
+
+    if current > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema {current} is newer than supported "
+            f"version {SCHEMA_VERSION}."
+        )
 
     if current < 1:
         with connection:
@@ -64,15 +70,18 @@ def migrate(connection: sqlite3.Connection) -> None:
             )
             connection.execute("DELETE FROM schema_version")
             connection.execute(
-                "INSERT INTO schema_version(version) VALUES (?)",
-                (1,),
+                "INSERT INTO schema_version(version) VALUES (1)"
             )
 
-    if current > SCHEMA_VERSION:
-        raise RuntimeError(
-            f"Database schema {current} is newer than supported "
-            f"version {SCHEMA_VERSION}."
-        )
+    if current < 2:
+        with connection:
+            connection.execute(
+                "ALTER TABLE projects ADD COLUMN deleted_at TEXT"
+            )
+            connection.execute(
+                "CREATE INDEX idx_projects_active ON projects(deleted_at, updated_at)"
+            )
+            connection.execute("UPDATE schema_version SET version = 2")
 
 
 def create_project(
@@ -80,13 +89,15 @@ def create_project(
     name: str,
     description: str = "",
 ) -> int:
-    """Create a project and return its database ID."""
+    """Create a project and return its database ID.
+
+    The caller owns the transaction and must commit or roll it back.
+    """
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
-    with connection:
-        cursor = connection.execute(
-            "INSERT INTO projects(name, description) VALUES (?, ?)",
-            (clean_name, description.strip()),
-        )
+    cursor = connection.execute(
+        "INSERT INTO projects(name, description) VALUES (?, ?)",
+        (clean_name, description.strip()),
+    )
     return int(cursor.lastrowid)
