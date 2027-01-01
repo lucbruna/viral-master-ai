@@ -103,3 +103,21 @@ def restore_project(connection: sqlite3.Connection, project_id: int) -> bool:
         (project_id,),
     )
     return cursor.rowcount == 1
+
+
+
+def list_archived_projects(
+    connection: sqlite3.Connection, *, limit: int = 100, offset: int = 0
+) -> list[dict[str, Any]]:
+    """Return one bounded page of soft-deleted projects, newest first."""
+    if limit < 1 or offset < 0:
+        raise ValueError("Project pagination requires limit >= 1 and offset >= 0.")
+    cursor = connection.execute(
+        """SELECT id, name, description, status, created_at, updated_at,
+                  deleted_at
+           FROM projects WHERE deleted_at IS NOT NULL
+           ORDER BY deleted_at DESC, id DESC
+           LIMIT ? OFFSET ?""",
+        (limit, offset),
+    )
+    return _rows_as_dicts(cursor)
