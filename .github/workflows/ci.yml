@@ -69,8 +69,16 @@ jobs:
               assert window.project_count.text() == "PROJETOS  1"
               window.archive_view_button.setChecked(True)
               timer.restart()
-              while window.table.rowCount() != 1 and timer.elapsed() < 10000:
+              while (
+                  (
+                      window.table.rowCount() != 1
+                      or window.table.item(0, 1) is None
+                      or window.table.item(0, 1).text() != "Projeto arquivado"
+                  )
+                  and timer.elapsed() < 10000
+              ):
                   QTest.qWait(25)
+              assert window.table.rowCount() == 1
               assert window.table.item(0, 1).text() == "Projeto arquivado"
               window.table.selectRow(0)
               assert window.restore_button.isEnabled()
