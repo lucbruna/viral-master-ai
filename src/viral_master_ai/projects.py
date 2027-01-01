@@ -1,4 +1,8 @@
-"""Project management operations backed by SQLite."""
+"""Project management operations backed by SQLite.
+
+These functions participate in the caller's transaction. The caller is
+responsible for commit/rollback (for example, with a connection context).
+"""
 
 from __future__ import annotations
 
@@ -8,23 +12,31 @@ from typing import Any
 VALID_STATUSES = {"draft", "in_progress", "completed", "archived"}
 
 
+def _rows_as_dicts(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
+    columns = [column[0] for column in cursor.description or ()]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
 def list_projects(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     """Return projects ordered by most recently updated."""
-    rows = connection.execute(
+    cursor = connection.execute(
         """SELECT id, name, description, status, created_at, updated_at
            FROM projects ORDER BY updated_at DESC, id DESC"""
-    ).fetchall()
-    return [dict(row) for row in rows]
+    )
+    return _rows_as_dicts(cursor)
 
 
-def get_project(connection: sqlite3.Connection, project_id: int) -> dict[str, Any] | None:
+def get_project(
+    connection: sqlite3.Connection, project_id: int
+) -> dict[str, Any] | None:
     """Return one project, or None when it does not exist."""
-    row = connection.execute(
+    cursor = connection.execute(
         """SELECT id, name, description, status, created_at, updated_at
            FROM projects WHERE id = ?""",
         (project_id,),
-    ).fetchone()
-    return dict(row) if row else None
+    )
+    rows = _rows_as_dicts(cursor)
+    return rows[0] if rows else None
 
 
 def update_project(
@@ -32,30 +44,36 @@ def update_project(
     project_id: int,
     *,
     name: str,
-    description: str = "",
-    status: str = "draft",
+    description: str | None = None,
+    status: str | None = None,
 ) -> bool:
-    """Update a project. Return False when its ID does not exist."""
+    """Update only supplied fields without committing the caller's transaction."""
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
-    if status not in VALID_STATUSES:
+    if status is not None and status not in VALID_STATUSES:
         raise ValueError(f"Invalid project status: {status}")
-    with connection:
-        cursor = connection.execute(
-            """UPDATE projects
-               SET name = ?, description = ?, status = ?,
-                   updated_at = CURRENT_TIMESTAMP
-               WHERE id = ?""",
-            (clean_name, description.strip(), status, project_id),
-        )
+
+    assignments = ["name = ?", "updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')"]
+    values: list[object] = [clean_name]
+    if description is not None:
+        assignments.append("description = ?")
+        values.append(description.strip())
+    if status is not None:
+        assignments.append("status = ?")
+        values.append(status)
+    values.append(project_id)
+
+    cursor = connection.execute(
+        f"UPDATE projects SET {', '.join(assignments)} WHERE id = ?",
+        values,
+    )
     return cursor.rowcount == 1
 
 
 def delete_project(connection: sqlite3.Connection, project_id: int) -> bool:
-    """Delete a project. Return False when its ID does not exist."""
-    with connection:
-        cursor = connection.execute(
-            "DELETE FROM projects WHERE id = ?", (project_id,)
-        )
+    """Delete a project without committing the caller's transaction."""
+    cursor = connection.execute(
+        "DELETE FROM projects WHERE id = ?", (project_id,)
+    )
     return cursor.rowcount == 1
