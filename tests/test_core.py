@@ -1,4 +1,5 @@
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -63,18 +64,74 @@ def test_project_crud_operations(tmp_path: Path) -> None:
         assert updated["name"] == "Episódio piloto"
         assert updated["description"] == "roteiro inicial"
         assert updated["status"] == "in_progress"
-        assert len(list_projects(connection)) == 1
+        listed = list_projects(connection)
+        assert [project["id"] for project in listed] == [project_id]
+        assert listed[0]["name"] == "Episódio piloto"
         assert delete_project(connection, project_id)
         assert get_project(connection, project_id) is None
         assert not delete_project(connection, project_id)
 
 
-def test_project_update_validates_name_and_status(tmp_path: Path) -> None:
+def test_update_preserves_unsupplied_metadata(tmp_path: Path) -> None:
     with connect(tmp_path / "app.sqlite3") as connection:
-        project_id = create_project(connection, "Projeto")
+        project_id = create_project(connection, "Projeto", "Descrição original")
+        update_project(connection, project_id, name="Novo nome")
+        project = get_project(connection, project_id)
+        assert project["name"] == "Novo nome"
+        assert project["description"] == "Descrição original"
+        assert project["status"] == "draft"
+        update_project(connection, project_id, name="Outro nome", description="")
+        assert get_project(connection, project_id)["description"] == ""
+
+
+def test_project_update_validates_without_mutating(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        project_id = create_project(connection, "Projeto", "Preservar")
+        before = get_project(connection, project_id)
         with pytest.raises(ValueError, match="cannot be empty"):
             update_project(connection, project_id, name=" ")
         with pytest.raises(ValueError, match="Invalid project status"):
-            update_project(
-                connection, project_id, name="Projeto", status="unknown"
-            )
+            update_project(connection, project_id, name="Projeto", status="unknown")
+        assert get_project(connection, project_id) == before
+
+
+def test_project_queries_support_default_sqlite_row_factory(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.sqlite3"
+    with connect(db_path) as configured:
+        project_id = create_project(configured, "Projeto")
+    connection = sqlite3.connect(db_path)
+    try:
+        assert connection.row_factory is None
+        assert get_project(connection, project_id)["name"] == "Projeto"
+        assert list_projects(connection)[0]["id"] == project_id
+    finally:
+        connection.close()
+
+
+def test_project_operations_do_not_commit_callers_transaction(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        project_id = create_project(connection, "Projeto")
+        connection.execute("CREATE TABLE transaction_probe (value TEXT)")
+        connection.execute("INSERT INTO transaction_probe(value) VALUES ('pending')")
+        update_project(connection, project_id, name="Renomeado")
+        connection.rollback()
+        assert get_project(connection, project_id)["name"] == "Projeto"
+        assert connection.execute("SELECT COUNT(*) FROM transaction_probe").fetchone()[0] == 0
+
+
+def test_project_order_uses_subsecond_update_timestamp(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        first_id = create_project(connection, "Primeiro")
+        second_id = create_project(connection, "Segundo")
+        update_project(connection, first_id, name="Primeiro atualizado")
+        ordered = list_projects(connection)
+        assert ordered[0]["id"] == first_id
+        assert "." in ordered[0]["updated_at"]
+
+
+def test_delete_does_not_commit_callers_transaction(tmp_path: Path) -> None:
+    with connect(tmp_path / "app.sqlite3") as connection:
+        project_id = create_project(connection, "Projeto")
+        delete_project(connection, project_id)
+        connection.rollback()
+        assert get_project(connection, project_id) is not None
