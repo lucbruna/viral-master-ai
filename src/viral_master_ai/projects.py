@@ -48,27 +48,30 @@ def update_project(
     description: str | None = None,
     status: str | None = None,
 ) -> bool:
-    """Update only supplied fields without committing the caller's transaction."""
+    """Update supplied fields without committing the caller's transaction."""
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
     if status is not None and status not in VALID_STATUSES:
         raise ValueError(f"Invalid project status: {status}")
 
-    assignments = ["name = ?", "updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')"]
-    values: list[object] = [clean_name]
-    if description is not None:
-        assignments.append("description = ?")
-        values.append(description.strip())
-    if status is not None:
-        assignments.append("status = ?")
-        values.append(status)
-    values.append(project_id)
-
+    # Keep the SQL statement static: all values are bound parameters, and
+    # omitted optional fields retain their stored values.
     cursor = connection.execute(
-        f"UPDATE projects SET {', '.join(assignments)} "
-        "WHERE id = ? AND deleted_at IS NULL",
-        values,
+        """UPDATE projects
+           SET name = ?,
+               description = CASE WHEN ? THEN ? ELSE description END,
+               status = CASE WHEN ? THEN ? ELSE status END,
+               updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+           WHERE id = ? AND deleted_at IS NULL""",
+        (
+            clean_name,
+            description is not None,
+            description.strip() if description is not None else None,
+            status is not None,
+            status,
+            project_id,
+        ),
     )
     return cursor.rowcount == 1
 
