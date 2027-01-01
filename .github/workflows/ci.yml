@@ -41,17 +41,20 @@ jobs:
           import tempfile
           from pathlib import Path
           from PySide6.QtWidgets import QApplication
-          from viral_master_ai.database import connect
+          from PySide6.QtTest import QTest
+          from viral_master_ai.database import connect, create_project
           from viral_master_ai.ui.main_window import MainWindow
 
           app = QApplication([])
           with tempfile.TemporaryDirectory() as temp_dir:
               database = Path(temp_dir) / "app.sqlite3"
-              with connect(database):
-                  pass
+              with connect(database) as connection:
+                  create_project(connection, "Projeto de validação")
               window = MainWindow(database)
-              assert window.table.rowCount() == 0
-              assert window.project_metric.text() == "PROJETOS  0"
+              QTest.qWait(1000)
+              assert window.table.rowCount() == 1
+              assert window.table.item(0, 1).text() == "Projeto de validação"
+              assert window.project_metric.text() == "PROJETOS  1"
               window.close()
           print("Desktop smoke check passed.")
           PY
